@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import com.example.smartnews.enums.StoryStatus;
 
 public interface StoryRepository
         extends JpaRepository<Story, Integer>,
@@ -18,5 +19,9 @@ public interface StoryRepository
     """)
     int increaseView(
             @Param("id") Integer id
+    );
+    boolean existsByExternalArticles_ExternalArticleIdAndStatus(
+            Integer externalArticleId,
+            StoryStatus status
     );
 }

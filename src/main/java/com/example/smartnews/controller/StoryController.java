@@ -9,6 +9,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import com.example.smartnews.dto.ai.AiStoryReadinessResponse;
+import com.example.smartnews.service.ai.AiArticlePreparationService;
 
 @RestController
 @RequestMapping("/api/stories")
@@ -16,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 @PreAuthorize("hasAnyRole('Admin', 'Staff')")
 public class StoryController {
     private final StoryService storyService;
+    private final AiArticlePreparationService aiPreparationService;
 
     @GetMapping
     public ResponseEntity<Page<StoryResponse>> search(
@@ -112,4 +115,13 @@ public class StoryController {
         storyService.delete(id);
         return ResponseEntity.noContent().build();
     }
+
+
+    @GetMapping("/{id}/ai-readiness")
+    public ResponseEntity<AiStoryReadinessResponse> checkAiReadiness(
+            @PathVariable Integer id
+    ) {
+        return ResponseEntity.ok(aiPreparationService.inspectStory(id));
+    }
+
 }

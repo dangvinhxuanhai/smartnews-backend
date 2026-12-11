@@ -7,16 +7,17 @@ import com.example.smartnews.dto.response.ExternalArticleDetailResponse;
 import com.example.smartnews.dto.response.ExternalArticleResponse;
 import com.example.smartnews.entity.*;
 import com.example.smartnews.enums.ExternalArticleReviewStatus;
+import com.example.smartnews.enums.StoryStatus;
 import com.example.smartnews.exception.ResourceNotFoundException;
 import com.example.smartnews.repository.*;
 import com.example.smartnews.service.ExternalArticleService;
+import com.example.smartnews.service.importer.SafeNewsPageFetcher;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.*;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.example.smartnews.dto.request.ImportExternalArticleRequest;
 import com.example.smartnews.entity.ExternalSource;
 import com.example.smartnews.exception.BadRequestException;
 import com.example.smartnews.repository.ExternalSourceRepository;
@@ -47,6 +48,10 @@ public class ExternalArticleServiceImpl
     private final CategoryRepository categoryRepo;
 
     private final SystemAccountRepository accountRepo;
+
+    private final StoryRepository storyRepo;
+
+    private final SafeNewsPageFetcher safeNewsPageFetcher;
 
     @Override
     @Transactional(readOnly = true)
@@ -110,6 +115,19 @@ public class ExternalArticleServiceImpl
 
         ExternalArticle article = articleRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("External article not found"));
+
+        if (request.getReviewStatus() != ExternalArticleReviewStatus.Reviewed) {
+
+            boolean usedByPublishedStory =
+                    storyRepo.existsByExternalArticles_ExternalArticleIdAndStatus(
+                            id,
+                            StoryStatus.Published
+                    );
+
+            if (usedByPublishedStory) {
+                throw new BadRequestException("Cannot unreview an article used by a published story");
+            }
+        }
 
         String currentEmail = SecurityContextHolder
                                     .getContext()
@@ -212,29 +230,24 @@ public class ExternalArticleServiceImpl
     public ExternalArticleDetailResponse importFromUrl(
             ImportExternalArticleRequest request
     ) {
+        SafeNewsPageFetcher.FetchedPage fetchedPage =
+                safeNewsPageFetcher.fetch(request.getUrl(),sourceRepo.findByIsActiveTrue());
 
-        String inputUrl = request.getUrl().trim();
-        URI uri = validateUrl(inputUrl);
-        ExternalSource source = findSourceByHost(uri.getHost());
-        Document document = fetchDocument(inputUrl);
-        String canonicalUrl = getCanonicalUrl(document, inputUrl);
-
-        if (articleRepo.existsByUrl(canonicalUrl)) {
+        if (articleRepo.existsByUrl(fetchedPage.canonicalUrl())) {
             throw new BadRequestException("Article already imported");
         }
 
         ExternalArticle article = new ExternalArticle();
 
-        article.setSource(source);
-        article.setTitle(extractTitle(document));
+        article.setSource(fetchedPage.source());
+        article.setTitle(extractTitle(fetchedPage.document()));
         article.setSummary(
-                extractMeta(document, "meta[property=og:description]", "content"));
-        article.setImageUrl(
-                extractMeta(document, "meta[property=og:image]", "content"));
-        article.setAuthor(extractAuthor(document));
-        article.setOriginalCategory(extractCategory(document));
-        article.setPublishedAt(extractPublishedAt(document));
-        article.setUrl(canonicalUrl);
+                extractMeta(fetchedPage.document(), "meta[property=og:description]", "content"));
+        article.setImageUrl(extractImageUrl(fetchedPage.document()));
+        article.setAuthor(extractAuthor(fetchedPage.document()));
+        article.setOriginalCategory(extractCategory(fetchedPage.document()));
+        article.setPublishedAt(extractPublishedAt(fetchedPage.document()));
+        article.setUrl(fetchedPage.canonicalUrl());
         article.setContent(null);
         article.setImportedAt(LocalDateTime.now());
         article.setReviewStatus(ExternalArticleReviewStatus.Pending);
@@ -244,88 +257,35 @@ public class ExternalArticleServiceImpl
         return mapToDetailResponse(saved);
     }
 
-    private URI validateUrl(String url) {
-        try {
-            URI uri = new URI(url);
-            String schema = uri.getScheme();
-            String host = uri.getHost();
-            if(schema == null || host == null){
-                throw new BadRequestException("Invalid article URL");
-            }
-            if(!schema.equalsIgnoreCase("https")
-                    && !schema.equalsIgnoreCase("http")){
-                throw new BadRequestException("Only HTTP and HTTPS URLs are supported");
-            }
-            return uri;
-        }catch (URISyntaxException ex){
-            throw new BadRequestException("Invalid article URL");
+    private String extractImageUrl(Document document) {
+        String image = extractMeta(
+                document,
+                "meta[property=og:image]",
+                "content"
+        );
+
+        if (image == null) {
+            return null;
         }
-    }
-    private ExternalSource findSourceByHost(
-            String articleHost
-    ) {
-        String normalizedArticleHost = normalizeHost(articleHost);
-
-        List<ExternalSource> sources = sourceRepo.findByIsActiveTrue();
-        for (ExternalSource source : sources) {
-            if (source.getWebsiteUrl() == null || source.getWebsiteUrl().isBlank()) {
-                continue;
-            }
-
-            try {
-                URI sourceUri = new URI(source.getWebsiteUrl());
-                String sourceHost = normalizeHost(sourceUri.getHost());
-                if (normalizedArticleHost.equals(sourceHost)
-                        || normalizedArticleHost.endsWith("." + sourceHost)) {
-                    return source;
-                }
-            } catch (URISyntaxException ignored) {}
-        }
-
-        throw new BadRequestException("Unsupported news source");
-    }
-    private String normalizeHost(String host) {
-        String result = host.toLowerCase();
-
-        if (result.startsWith("www.")) {
-            result = result.substring(4);
-        }
-
-        return result;
-    }
-    private Document fetchDocument(String url) {
 
         try {
-            return Jsoup
-                    .connect(url)
-                    .userAgent("Mozilla/5.0 SmartNews/1.0")
-                    .timeout(10000)
-                    .followRedirects(true)
-                    .get();
+            URI uri = new URI(image);
 
-        } catch (IOException e) {
-            throw new BadRequestException("Unable to fetch article");
+            if (!"https".equalsIgnoreCase(uri.getScheme())
+                    || uri.getHost() == null
+                    || image.length() > 700) {
+                return null;
+            }
+
+            return image;
+
+        } catch (URISyntaxException e) {
+            return null;
         }
     }
-    private String getCanonicalUrl(Document document, String originalUrl) {
 
-        Element canonical = document.selectFirst("link[rel=canonical]");
 
-        if (canonical == null) {
-            return originalUrl;
-        }
 
-        String canonicalUrl = canonical.attr("abs:href");
-
-        if (canonicalUrl == null || canonicalUrl.isBlank()) {
-            canonicalUrl = canonical.attr("href");
-        }
-
-        if (canonicalUrl == null || canonicalUrl.isBlank()) {
-            return originalUrl;
-        }
-        return canonicalUrl.trim();
-    }
     private String extractTitle(Document document) {
 
         String title =

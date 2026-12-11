@@ -156,9 +156,19 @@ public class StoryServiceImpl
         return mapToResponse(story);
     }
     private void validateStoryForPublish(Story story) {
-        if (story.getExternalArticles().size() < 2) {
+        List<ExternalArticle> articles = story.getExternalArticles().stream().toList();
+
+        if (articles.size() < 2) {
             throw new BadRequestException("A story requires at least two external articles");
         }
+
+        boolean hasUnreviewedArticle = articles.stream()
+                .anyMatch(article -> article.getReviewStatus() != ExternalArticleReviewStatus.Reviewed);
+
+        if(hasUnreviewedArticle){
+            throw new BadRequestException("All external articles must be reviewed before publishing");
+        }
+
         long sourceCount = story.getExternalArticles()
                         .stream()
                         .map(article -> article.getSource().getSourceId())
