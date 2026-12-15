@@ -3,12 +3,14 @@ package com.example.smartnews.controller;
 import com.example.smartnews.dto.request.ArticleSearchRequest;
 import com.example.smartnews.dto.request.CreateArticleRequest;
 import com.example.smartnews.dto.request.UpdateArticleRequest;
+import com.example.smartnews.dto.request.UpdateArticleStatusRequest;
 import com.example.smartnews.dto.response.ArticleResponse;
 import com.example.smartnews.service.ArticleService;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -61,5 +63,20 @@ public class ArticleController {
             @PathVariable Integer id
     ) {
         return articleService.getById(id);
+    }
+
+    @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAnyRole('Admin', 'Staff')")
+    public ResponseEntity<ArticleResponse> changeStatus(
+            @PathVariable Integer id,
+            @Valid @RequestBody UpdateArticleStatusRequest request
+    ) {
+
+        return ResponseEntity.ok(
+                articleService.changeStatus(
+                        id,
+                        request.getStatus()
+                )
+        );
     }
 }

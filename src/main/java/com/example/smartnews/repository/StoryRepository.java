@@ -24,4 +24,17 @@ public interface StoryRepository
             Integer externalArticleId,
             StoryStatus status
     );
+
+    // Có Published Story nào đang sử dụng NewsArticle này không?
+    // Cái này dùng để ngăn gỡ xuất bản một bài đang xuất hện trong public story
+    boolean existsByNewsArticles_ArticleIdAndStatus(
+            Integer articleId,
+            StoryStatus status
+    );
+
+    // NewsArticle này có thuộc bất kỳ Story nào không?
+    // Cái này dùng để ngăn xóa nhầm 1 bài đã được liên kết Story
+    boolean existsByNewsArticles_ArticleId(
+            Integer articleId
+    );
 }

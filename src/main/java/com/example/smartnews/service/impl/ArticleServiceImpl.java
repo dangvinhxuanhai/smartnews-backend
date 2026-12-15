@@ -9,13 +9,12 @@ import com.example.smartnews.entity.NewsArticle;
 import com.example.smartnews.entity.SystemAccount;
 import com.example.smartnews.entity.Tag;
 import com.example.smartnews.enums.ArticleStatus;
+import com.example.smartnews.enums.StoryStatus;
 import com.example.smartnews.enums.UserRole;
+import com.example.smartnews.exception.BadRequestException;
 import com.example.smartnews.exception.ForbiddenException;
 import com.example.smartnews.exception.ResourceNotFoundException;
-import com.example.smartnews.repository.CategoryRepository;
-import com.example.smartnews.repository.NewsArticleRepository;
-import com.example.smartnews.repository.SystemAccountRepository;
-import com.example.smartnews.repository.TagRepository;
+import com.example.smartnews.repository.*;
 import com.example.smartnews.service.ArticleService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.*;
@@ -41,6 +40,9 @@ public class ArticleServiceImpl implements ArticleService {
 
     @Autowired
     private TagRepository tagRepo;
+
+    @Autowired
+    private StoryRepository storyRepo;
 
     @Autowired
     private SystemAccountRepository userRepo;
@@ -177,6 +179,14 @@ public class ArticleServiceImpl implements ArticleService {
             throw new ForbiddenException("You cannot edit this article");
         }
 
+        if (article.getStatus() == ArticleStatus.Pending
+                || article.getStatus() == ArticleStatus.Published) {
+
+            throw new BadRequestException(
+                    "Withdraw or unpublish the article before editing"
+            );
+        }
+
         Category category = categoryRepo.findById(request.getCategoryId())
                 .orElseThrow(() -> new ResourceNotFoundException("Category not found"));
 
@@ -187,6 +197,11 @@ public class ArticleServiceImpl implements ArticleService {
         article.setImageUrl(request.getImageUrl());
         article.setCategory(category);
         article.setTags(tags);
+        // Bài bị từ chối được sửa lại thành Draft,
+        // sau đó Staff có thể gửi duyệt lần nữa.
+        if (article.getStatus() == ArticleStatus.Rejected) {
+            article.setStatus(ArticleStatus.Draft);
+        }
         article.setUpdatedDate(LocalDateTime.now());
 
         return mapToResponse(article);
@@ -216,6 +231,23 @@ public class ArticleServiceImpl implements ArticleService {
             throw new ForbiddenException("You cannot delete this article");
         }
 
+        if (article.getStatus() == ArticleStatus.Pending
+                || article.getStatus() == ArticleStatus.Published) {
+
+            throw new BadRequestException(
+                    "Cannot delete a pending or published article"
+            );
+        }
+
+        boolean linkedToStory =
+                storyRepo.existsByNewsArticles_ArticleId(articleId);
+
+        if (linkedToStory) {
+            throw new BadRequestException(
+                    "Remove the article from its stories before deleting it"
+            );
+        }
+
         articleRepo.delete(article);
     }
 
@@ -238,6 +270,120 @@ public class ArticleServiceImpl implements ArticleService {
         return result.map(this::mapToResponse);
     }
 
+    @Override
+    public ArticleResponse changeStatus(Integer articleId, ArticleStatus newStatus) {
+        // 1. Xác định người thực hiện.
+        String email = SecurityContextHolder
+                .getContext()
+                .getAuthentication()
+                .getName();
+
+        SystemAccount currentUser = userRepo.findByEmail(email)
+                .orElseThrow(() -> new BadRequestException("User not found"));
+
+        // 2. Lấy bài viết.
+        NewsArticle article = articleRepo.findById(articleId)
+                .orElseThrow(()-> new BadRequestException("Article not found"));
+
+        //ban phai la admin hoac la nguoi tao bai viet thi moi cho run tiep
+        boolean isAdmin = currentUser.getRole() == UserRole.Admin;
+
+        boolean isOwner = article.getAuthor()
+                .getAccountId()
+                .equals(currentUser.getAccountId());
+
+        if (!isAdmin && !isOwner) {
+            throw new ForbiddenException(
+                    "You cannot change this article status"
+            );
+        }
+
+        // Kiểm tra null thì tiện tay xem thử có đổi status không
+        // Không đổi thì trả luôn chứ xử lý làm gì
+        ArticleStatus currentStatus = article.getStatus();
+
+        if (newStatus == currentStatus) {
+            return mapToResponse(article);
+        }
+
+        if (currentStatus == null || newStatus == null) {
+            throw new BadRequestException(
+                    "Article status cannot be null"
+            );
+        }
+
+        // 3. Các hành động phê duyệt hoặc gỡ xuất bản
+        // chỉ dành cho Admin.
+        boolean adminOnlyAction =
+                newStatus == ArticleStatus.Published
+                        || newStatus == ArticleStatus.Rejected
+                        || currentStatus == ArticleStatus.Published;
+
+        if (adminOnlyAction && !isAdmin) {
+            throw new ForbiddenException(
+                    "Only Admin can approve, reject or unpublish articles"
+            );
+        }
+
+        // 4. Kiểm tra hướng chuyển trạng thái.
+        //Ở đây switch đóng vai trò như một state machine: không phải mọi trạng thái
+        //đều được chuyển trực tiếp sang mọi trạng thái khác.
+        //
+        //Ví dụ, Staff không thể gửi Draft → Published để bỏ qua bước duyệt.
+        //Admin cũng phải duyệt một bài đang Pending, chứ không xuất bản trực tiếp từ Draft.
+
+        boolean validTransition = switch (currentStatus) {
+
+            case Draft ->
+                    newStatus == ArticleStatus.Pending;
+
+            case Pending ->
+                    newStatus == ArticleStatus.Draft
+                            || (isAdmin && (
+                            newStatus == ArticleStatus.Published
+                                    || newStatus == ArticleStatus.Rejected
+                    ));
+
+            case Rejected ->
+                    newStatus == ArticleStatus.Draft;
+
+            case Published ->
+                    isAdmin && newStatus == ArticleStatus.Draft;
+        };
+
+        if (!validTransition) {
+            throw new BadRequestException(
+                    "Invalid status transition: "
+                            + currentStatus + " -> " + newStatus
+            );
+        }
+
+        // 5. Không được gỡ xuất bản một bài mà
+        // Published Story vẫn đang sử dụng.
+        if (currentStatus == ArticleStatus.Published
+                && newStatus == ArticleStatus.Draft) {
+
+            boolean usedByPublishedStory =
+                    storyRepo.existsByNewsArticles_ArticleIdAndStatus(
+                            articleId,
+                            StoryStatus.Published
+                    );
+
+            if (usedByPublishedStory) {
+                throw new BadRequestException(
+                        "Unpublish related stories before unpublishing this article"
+                );
+            }
+        }
+
+        // 6. Cập nhật entity đang được JPA quản lý.
+        article.setStatus(newStatus);
+        article.setUpdatedDate(LocalDateTime.now());
+
+        // Hibernate thực hiện UPDATE khi transaction commit.
+        return mapToResponse(article);
+    }
+
     private Sort buildSort(String sortBy) {
         if(sortBy == null || sortBy.isBlank()){
             return Sort.by("createdDate").descending();
@@ -258,4 +404,6 @@ public class ArticleServiceImpl implements ArticleService {
 
         return mapToResponse(article);
     }
+
+
 }

@@ -8,6 +8,7 @@ import com.example.smartnews.dto.response.StoryInternalArticleResponse;
 import com.example.smartnews.dto.response.StoryResponse;
 import com.example.smartnews.dto.response.StorySourceResponse;
 import com.example.smartnews.entity.*;
+import com.example.smartnews.enums.ArticleStatus;
 import com.example.smartnews.enums.ExternalArticleReviewStatus;
 import com.example.smartnews.enums.StoryStatus;
 import com.example.smartnews.exception.BadRequestException;
@@ -177,6 +178,15 @@ public class StoryServiceImpl
         if (sourceCount < 2) {
             throw new BadRequestException("A story requires articles from at least two different sources");
         }
+
+        boolean hasUnpublishedInternalArticle =
+                story.getNewsArticles()
+                        .stream()
+                        .anyMatch(article -> article.getStatus() != ArticleStatus.Published);
+
+        if (hasUnpublishedInternalArticle) {
+            throw new BadRequestException("All linked SmartNews articles must be published");
+        }
     }
 
     @Override
@@ -241,10 +251,16 @@ public class StoryServiceImpl
                         .anyMatch(a -> a.getArticleId().equals(articleId));
 
         if (alreadyAdded) {
+            throw new BadRequestException("Article is already in this story");
+        }
+        if (story.getStatus() == StoryStatus.Published
+                && article.getStatus() != ArticleStatus.Published) {
+
             throw new BadRequestException(
-                    "Article is already in this story"
+                    "Cannot link an unpublished article to a published story"
             );
         }
+
         story.getNewsArticles().add(article);
         return mapToResponse(story);
     }
