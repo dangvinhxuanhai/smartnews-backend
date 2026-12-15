@@ -10,7 +10,11 @@ CREATE TABLE SystemAccount (
     Password NVARCHAR(255) NOT NULL,
     Name NVARCHAR(100),
     Role NVARCHAR(20) CHECK (Role IN ('Admin', 'Staff')),
-    Status BIT DEFAULT 1
+    Status BIT DEFAULT 1,
+    IsVerified BIT NOT NULL CONSTRAINT DF_SystemAccount_IsVerified DEFAULT (0),
+    VerificationToken NVARCHAR(255) NULL,
+    Provider NVARCHAR(50) NULL,
+    ProviderId NVARCHAR(255) NULL
 );
 
 CREATE TABLE Category (
@@ -31,6 +35,7 @@ CREATE TABLE NewsArticle (
     CategoryId INT,
     AuthorId INT,
     ViewCount INT DEFAULT 0,
+    ImageUrl NVARCHAR(500) NULL,
     FOREIGN KEY (CategoryId) REFERENCES Category(CategoryId),
     FOREIGN KEY (AuthorId) REFERENCES SystemAccount(AccountId)
 );

@@ -45,13 +45,79 @@ BEGIN TRY
     DELETE FROM SystemAccount;
 
     /* Reset identity values so IDs start at 1 again. */
-    DBCC CHECKIDENT ('Story', RESEED, 0);
-    DBCC CHECKIDENT ('ExternalArticle', RESEED, 0);
-    DBCC CHECKIDENT ('ExternalSource', RESEED, 0);
-    DBCC CHECKIDENT ('NewsArticle', RESEED, 0);
-    DBCC CHECKIDENT ('Tag', RESEED, 0);
-    DBCC CHECKIDENT ('Category', RESEED, 0);
-    DBCC CHECKIDENT ('SystemAccount', RESEED, 0);
+    /* On a freshly created table, DBCC RESEED 0 may make first ID = 0.
+       On a previously populated + DELETEd table, RESEED 0 makes next ID = 1.
+       sys.identity_columns.last_value tells us whether IDENTITY was previously used. */
+    IF EXISTS (
+        SELECT 1 FROM sys.identity_columns
+        WHERE object_id = OBJECT_ID(N'dbo.Story')
+          AND name = N'StoryId'
+          AND last_value IS NULL
+    )
+        DBCC CHECKIDENT ('dbo.Story', RESEED, 1) WITH NO_INFOMSGS;
+    ELSE
+        DBCC CHECKIDENT ('dbo.Story', RESEED, 0) WITH NO_INFOMSGS;
+
+    IF EXISTS (
+        SELECT 1 FROM sys.identity_columns
+        WHERE object_id = OBJECT_ID(N'dbo.ExternalArticle')
+          AND name = N'ExternalArticleId'
+          AND last_value IS NULL
+    )
+        DBCC CHECKIDENT ('dbo.ExternalArticle', RESEED, 1) WITH NO_INFOMSGS;
+    ELSE
+        DBCC CHECKIDENT ('dbo.ExternalArticle', RESEED, 0) WITH NO_INFOMSGS;
+
+    IF EXISTS (
+        SELECT 1 FROM sys.identity_columns
+        WHERE object_id = OBJECT_ID(N'dbo.ExternalSource')
+          AND name = N'SourceId'
+          AND last_value IS NULL
+    )
+        DBCC CHECKIDENT ('dbo.ExternalSource', RESEED, 1) WITH NO_INFOMSGS;
+    ELSE
+        DBCC CHECKIDENT ('dbo.ExternalSource', RESEED, 0) WITH NO_INFOMSGS;
+
+    IF EXISTS (
+        SELECT 1 FROM sys.identity_columns
+        WHERE object_id = OBJECT_ID(N'dbo.NewsArticle')
+          AND name = N'ArticleId'
+          AND last_value IS NULL
+    )
+        DBCC CHECKIDENT ('dbo.NewsArticle', RESEED, 1) WITH NO_INFOMSGS;
+    ELSE
+        DBCC CHECKIDENT ('dbo.NewsArticle', RESEED, 0) WITH NO_INFOMSGS;
+
+    IF EXISTS (
+        SELECT 1 FROM sys.identity_columns
+        WHERE object_id = OBJECT_ID(N'dbo.Tag')
+          AND name = N'TagId'
+          AND last_value IS NULL
+    )
+        DBCC CHECKIDENT ('dbo.Tag', RESEED, 1) WITH NO_INFOMSGS;
+    ELSE
+        DBCC CHECKIDENT ('dbo.Tag', RESEED, 0) WITH NO_INFOMSGS;
+
+    IF EXISTS (
+        SELECT 1 FROM sys.identity_columns
+        WHERE object_id = OBJECT_ID(N'dbo.Category')
+          AND name = N'CategoryId'
+          AND last_value IS NULL
+    )
+        DBCC CHECKIDENT ('dbo.Category', RESEED, 1) WITH NO_INFOMSGS;
+    ELSE
+        DBCC CHECKIDENT ('dbo.Category', RESEED, 0) WITH NO_INFOMSGS;
+
+    IF EXISTS (
+        SELECT 1 FROM sys.identity_columns
+        WHERE object_id = OBJECT_ID(N'dbo.SystemAccount')
+          AND name = N'AccountId'
+          AND last_value IS NULL
+    )
+        DBCC CHECKIDENT ('dbo.SystemAccount', RESEED, 1) WITH NO_INFOMSGS;
+    ELSE
+        DBCC CHECKIDENT ('dbo.SystemAccount', RESEED, 0) WITH NO_INFOMSGS;
+
 
 
     /* ========================================================
